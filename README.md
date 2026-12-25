@@ -79,7 +79,7 @@ npm run integration
 npm run e2e
 ```
 
-Backend tests use disposable SQLite, generated media, mocked upstream responses and Redis DB 14. Use TEST_REDIS to select a separate test broker. Playwright runs the compiled app on 5197. The integration suite launches a loopback API on 8197 and a Celery test worker using generated video. It checks the exported checksum after pausing and reloading. The e2e command creates desktop and mobile screenshots in frontend/test-results. Set CHROME_CHANNEL=chrome for an installed Chrome. To check the installable app use a production build over HTTPS or localhost. Run `backend/.venv/bin/python scripts/icons.py` to regenerate launcher icons.
+Backend tests use disposable SQLite, generated media, mocked upstream responses and Redis DB 14. Use TEST_REDIS to select a separate test broker. Playwright runs the compiled app on 5197. The integration suite launches a loopback API on 8197 and a Celery test worker using generated video. It checks the exported checksum after pausing and reloading. The e2e command creates desktop and mobile screenshots in frontend/test-results. Set CHROME_CHANNEL=chrome for an installed Chrome. To check the installable app use a production build over HTTPS or localhost. Run `npm run icons` in frontend with Playwright Chromium installed to regenerate launcher icons.
 
 ## Implementation and deployment
 

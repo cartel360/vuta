@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "lint": "eslint src",
     "e2e": "playwright test",
-    "integration": "playwright test -c playwright.integration.ts"
+    "integration": "playwright test -c playwright.integration.ts",
+    "icons": "node scripts/icons.mjs"
   },
   "keywords": [],
   "author": "",
