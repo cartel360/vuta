@@ -1,0 +1,27 @@
+name: Verify Vuta
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: ["16389:6379"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: python -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.txt
+      - run: cd frontend && npm ci
+      - run: make migrate lint test build
+      - run: cd frontend && npx playwright install --with-deps chromium && npm run e2e && npm run integration
+      - run: docker compose build backend frontend && docker build -t vuta-web frontend
+      - run: cd frontend && npm audit
+      - run: pipx run pip-audit -r backend/requirements.txt

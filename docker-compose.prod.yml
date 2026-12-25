@@ -1,0 +1,19 @@
+services:
+  postgres:
+    profiles: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a strong URL-safe password}
+  backend:
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment: &prod
+      DATABASE_URL: postgresql+psycopg://vuta:${POSTGRES_PASSWORD}@postgres/vuta
+      ORIGIN: ${ORIGIN:?Set public HTTPS origin}
+  worker:
+    environment: *prod
+  beat:
+    environment: *prod
+  frontend:
+    build: {target: production}
+    ports: !override ["127.0.0.1:8080:8080"]
+    volumes: ["./infrastructure/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]

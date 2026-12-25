@@ -1,0 +1,131 @@
+import { test, expect } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+test("recover a committed partial file and export the correct bytes", async ({
+  page,
+}) => {
+  const file = Buffer.from("authorized sample");
+  const j = {
+    title: "Sample",
+    platform: "Direct",
+    ext: "mp4",
+    id: "sample",
+    status: "READY",
+    total_bytes: file.length,
+    downloaded_bytes: file.length,
+    created: 1,
+  };
+  await page.route("**/api/v1/downloads?*", (r) => r.fulfill({ json: [j] }));
+  await page.route("**/api/v1/downloads/sample/file", async (route) => {
+    expect(route.request().headers()["range"]).toBe("bytes=5-");
+    expect(route.request().headers()["if-range"]).toBe('"original"');
+    await route.fulfill({
+      status: 206,
+      headers: {
+        etag: '"original"',
+        "content-range": `bytes 5-${file.length - 1}/${file.length}`,
+      },
+      body: file.subarray(5),
+    });
+  });
+  await page.goto("/downloads");
+  await expect(page.getByText("Sample")).toBeVisible();
+  await page.evaluate(async () => {
+    const handle = await (
+      await navigator.storage.getDirectory()
+    ).getFileHandle("sample", { create: true });
+    const w = await handle.createWritable();
+    await w.write("autho");
+    await w.close();
+    const req = indexedDB.open("vuta");
+    await new Promise<void>((resolve) => {
+      req.onsuccess = () => {
+        const tx = req.result.transaction("saves", "readwrite");
+        tx.objectStore("saves").put({
+          id: "sample",
+          state: "TRANSFERRING",
+          offset: 7,
+          etag: '"original"',
+        });
+        tx.oncomplete = () => resolve();
+      };
+    });
+  });
+  await page.reload();
+  const download = page.waitForEvent("download");
+  await page.getByText("Resume save").click();
+  expect(sha(await readFile(await (await download).path()))).toBe(sha(file));
+  await expect(page.getByText("Saved in Vuta")).toBeVisible();
+});
+test("mobile navigation, offline indicator and persistent theme", async ({
+  page,
+  context,
+}) => {
+  await page.route("**/api/v1/downloads?*", (r) => r.fulfill({ json: [] }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByText("No downloads yet")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    390,
+  );
+  await page.getByText("Settings").click();
+  await page.getByLabel("Appearance").selectOption("Dark");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "Dark");
+  await context.setOffline(true);
+  await expect(page.getByText(/Offline ·/)).toBeVisible();
+});
+test("home screenshots", async ({ page }) => {
+  await page.route("**/api/v1/downloads?*", (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route("**/api/v1/platforms", (route) =>
+    route.fulfill({
+      json: { enabled: ["YouTube", "X", "TikTok"], direct: ["media.example"] },
+    }),
+  );
+  await page.goto("/");
+  await expect(page.getByText("No downloads yet")).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [
+    [1366, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.screenshot({
+      path: "test-results/home-" + width + ".png",
+      fullPage: true,
+    });
+  }
+});
+test("offline navigation after shell installation", async ({
+  page,
+  context,
+}) => {
+  await page.route("**/api/v1/downloads?*", (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: "offline",
+          title: "Saved metadata",
+          platform: "Direct",
+          status: "READY",
+          ext: "mp4",
+          created: 1,
+        },
+      ],
+    }),
+  );
+  await page.goto("/history");
+  await expect(page.getByText("Saved metadata")).toBeVisible();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Saved metadata")).toBeVisible();
+  await expect(page.getByText(/Offline ·/)).toBeVisible();
+});

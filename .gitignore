@@ -1,0 +1,14 @@
+node_modules
+dist
+.venv
+.env
+__pycache__
+*.db*
+.ruff_cache
+.pytest_cache
+storage
+test-results
+*.tsbuildinfo
+celerybeat*
+
+.local-redis

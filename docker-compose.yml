@@ -1,0 +1,90 @@
+x-base: &base
+  restart: unless-stopped
+  mem_limit: 512m
+  cpus: 1
+  stop_grace_period: 40s
+  security_opt: ["no-new-privileges:true"]
+  networks: [private]
+x-app: &app
+  <<: *base
+  build: backend
+  volumes: ["files:/data"]
+  environment: &env
+    DATABASE_URL: ${DATABASE_URL:-sqlite:////data/vuta.db}
+    STORAGE: /data/media
+    REDIS_URL: redis://redis:6379/0
+    ORIGIN: ${ORIGIN:-http://localhost:5173}
+    DIRECT_HOSTS: ${DIRECT_HOSTS:-}
+    PLATFORMS: ${PLATFORMS:-}
+    MAX_BYTES: ${MAX_BYTES:-0}
+    MAX_STORAGE: ${MAX_STORAGE:-20000000000}
+    MAX_SECONDS: ${MAX_SECONDS:-7200}
+    RATE_BYTES: ${RATE_BYTES:-0}
+    READY_HOURS: ${READY_HOURS:-24}
+    PAUSED_HOURS: ${PAUSED_HOURS:-24}
+    FAILED_HOURS: ${FAILED_HOURS:-12}
+    HISTORY_DAYS: ${HISTORY_DAYS:-30}
+services:
+  redis:
+    <<: *base
+    image: redis:8-alpine
+    command: redis-server --appendonly yes
+    volumes: ["cache:/data"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 5s
+  postgres:
+    <<: *base
+    image: postgres:18-alpine
+    profiles: [postgres]
+    volumes: ["pg:/var/lib/postgresql"]
+    environment:
+      POSTGRES_USER: vuta
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    healthcheck:
+      test: ["CMD","pg_isready","-U","vuta"]
+      interval: 5s
+  backend:
+    <<: *app
+    depends_on:
+      redis: {condition: service_healthy}
+    command: ["sh","-c","alembic upgrade head && exec uvicorn app.api.main:app --host 0.0.0.0 --no-access-log --forwarded-allow-ips='*'"]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 10s
+  gateway:
+    environment: {GLOBAL_RATE_BYTES: "${GLOBAL_RATE_BYTES:-0}"}
+    <<: *base
+    build: backend
+    networks: [private,external]
+    command: python -m app.utils.proxy
+  worker:
+    <<: *app
+    mem_limit: 2g
+    cpus: 2
+    depends_on:
+      backend: {condition: service_healthy}
+      gateway: {condition: service_started}
+    environment:
+      <<: *env
+      EGRESS_PROXY: http://gateway:8888
+    command: celery -A app.core.config:queue worker --concurrency=${WORKERS:-3}
+  beat:
+    <<: *app
+    depends_on:
+      backend: {condition: service_healthy}
+    command: celery -A app.core.config:queue beat -s /tmp/schedule
+  frontend:
+    <<: *base
+    build: {context: frontend, target: dev}
+    networks: [private,external]
+    depends_on: [backend]
+    environment: {API_TARGET: "http://backend:8000"}
+    ports: ["127.0.0.1:5173:5173"]
+networks:
+  private: {internal: true}
+  external: {}
+volumes:
+  files: {}
+  pg: {}
+  cache: {}
