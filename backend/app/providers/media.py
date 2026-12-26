@@ -2,6 +2,7 @@ import contextlib
 import ipaddress
 import re
 import socket
+import threading
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
@@ -106,24 +107,37 @@ def guarded():
         socket.getaddrinfo = resolve
 
 
+class ExpiredURL(Exception):
+    """Re-inspect the same public source once after a temporary link expires."""
+
+
+_connect = threading.Lock()
+
+
+def http_client():
+    return httpx.Client(
+        timeout=httpx.Timeout(45, connect=12),
+        trust_env=False,
+        proxy=env("EGRESS_PROXY"),
+    )
+
+
 @contextlib.contextmanager
-def stream(url, offset=0, tag=None, headers=None):
+def stream(url, offset=0, tag=None, headers=None, *, end=None, pool=None):
     h = {
         k: v
         for k, v in (headers or {}).items()
         if k.lower() in ("user-agent", "referer", "origin")
     }
     h["Accept-Encoding"] = "identity"
-    if offset:
-        h.update({"Range": f"bytes={offset}-", "If-Range": tag})
-    with httpx.Client(
-        timeout=httpx.Timeout(45, connect=12),
-        trust_env=False,
-        proxy=env("EGRESS_PROXY"),
-    ) as client:
+    if offset or end is not None:
+        h["Range"] = f"bytes={offset}-{end if end is not None else ''}"
+        if tag:
+            h["If-Range"] = tag
+    with contextlib.nullcontext(pool) if pool is not None else http_client() as client:
         for _ in range(5):
             host(url)
-            with guarded():
+            with _connect, guarded():
                 r = client.send(
                     client.build_request("GET", url, headers=h), stream=True
                 )
@@ -131,10 +145,13 @@ def stream(url, offset=0, tag=None, headers=None):
                 if r.is_redirect:
                     url = urljoin(url, r.headers["location"])
                     continue
+                if end is not None and r.status_code in (403, 410):
+                    raise ExpiredURL()
                 if r.status_code >= 500 or r.status_code in (408, 429):
                     raise Temporary()
                 if (
-                    r.status_code not in ((200, 206) if offset else (200,))
+                    r.status_code
+                    not in ((200, 206) if offset or end is not None else (200,))
                     or r.headers.get("content-encoding", "identity") != "identity"
                 ):
                     raise Problem(
@@ -289,6 +306,7 @@ class Provider:
         tracks = []
         audio_tracks = []
         for f in info.get("formats") or []:
+            f = {**f, "media_id": info.get("id")}
             if (
                 f.get("has_drm")
                 or f.get("ext") not in ("mp4", "webm", "mp3", "m4a")

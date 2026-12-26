@@ -10,7 +10,9 @@ from sqlalchemy import delete, select
 from app.core.config import Session, cache, env, limit, queue, root
 from app.models.job import Job
 from app.providers.media import Problem, Temporary, length, provider, stream
+from app.repositories import chunks
 from app.repositories.jobs import active, change
+from app.services.chunks import Stop, transfer
 from app.services.downloader import download
 from app.services.ranges import blocks, validator
 from app.services.storage import lock, space
@@ -32,13 +34,11 @@ def inspect_media(ticket):
     cache.setex(key, 600, json.dumps(data))
 
 
-class Stop(Exception):
-    pass
-
-
 def retrieve(j, path, f=None, completed=0, remaining=0):
     if f is None:
         f = provider.resolve(j)
+    if transfer(j, path, f, completed, remaining):
+        return
     paired = bool(j.media.get("audio_id"))
     expected = f.get("filesize") if paired else j.size
     offset = path.stat().st_size if path.exists() else 0
@@ -164,7 +164,7 @@ def retrieve(j, path, f=None, completed=0, remaining=0):
 
 
 def partial_size(key):
-    return sum(
+    return chunks.stored(key) + sum(
         p.stat().st_size
         for p in (root / (key + suffix) for suffix in (".part", ".video", ".audio"))
         if p.exists()
@@ -322,6 +322,7 @@ def run(key):
             elif processing:
                 for suffix in (".part", ".video", ".audio"):
                     path.with_suffix(suffix).unlink(missing_ok=True)
+            chunks.clear(key)
         except Stop:
             pass
         except Temporary, httpx.TransportError:
@@ -385,6 +386,7 @@ def maintain():
                         j.id, [j.status], "EXPIRED", done=0
                     ):
                         continue
+                    chunks.clear(j.id)
                     for suffix in (".part", ".media", ".video", ".audio"):
                         (root / (j.id + suffix)).unlink(missing_ok=True)
                     if age > 86400 * int(env("HISTORY_DAYS", "30")):

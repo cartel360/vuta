@@ -22,7 +22,8 @@ def space(required=0):
     used = 0
     for path in root.iterdir():
         with suppress(FileNotFoundError):
-            used += path.stat().st_size
+            info = path.stat()
+            used += info.st_blocks * 512 if ".chunks-" in path.name else info.st_size
     return shutil.disk_usage(
         root
     ).free > required + 100_000_000 and used + required < int(

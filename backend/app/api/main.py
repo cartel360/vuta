@@ -24,6 +24,7 @@ from sqlalchemy import select, text
 from app.core.config import Session, cache, env, root
 from app.models.job import Job
 from app.providers.media import Problem, configured_sources, detect
+from app.repositories import chunks
 from app.repositories.jobs import active, control, listing
 from app.schemas.input import Inspect, Start
 from app.schemas.output import Download, Inspection, Preview
@@ -231,6 +232,7 @@ def apply(req, key, action):
                 raise HTTPException(409, "Wait for cancellation to finish.")
             changed = control(j, action)
             if changed:
+                chunks.clear(j.id)
                 for suffix in (".part", ".media", ".video", ".audio"):
                     (root / (j.id + suffix)).unlink(missing_ok=True)
     else:
@@ -262,6 +264,7 @@ def remove(req: Request, key: UUID):
     with lock(j.id) as ok:
         if not ok:
             raise HTTPException(409, "Stop the active transfer first.")
+        chunks.clear(j.id)
         with Session.begin() as db:
             db.delete(j)
         for suffix in (".part", ".media", ".video", ".audio"):

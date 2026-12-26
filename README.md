@@ -58,7 +58,8 @@ On macOS use containers for worker isolation and to avoid platform-specific fork
 | MAX_BYTES / MAX_SECONDS | 0 removes the per-file cap. Set a positive byte count to opt into a cap. Duration defaults to 7200 seconds. |
 | MAX_STORAGE | 20000000000 byte admission threshold. Also enforce a filesystem quota. |
 | WORKERS / RATE_BYTES | Three worker slots in Compose. Bytes per second per retrieval, zero for unlimited. |
-| PARALLEL_RANGES | 1 enables two concurrent reads on eligible range-capable sources. Set 0 for sequential retrieval. |
+| PARALLEL_RANGES | Set 0 for sequential retrieval. Eligible downloads still checkpoint each chunk. |
+| CHUNK_CONNECTIONS | Maximum concurrent chunk requests per transfer (1–6, default 3). A configured rate limit forces sequential reads. |
 | TASK_TIMEOUT | 21600 seconds per worker task. |
 | GLOBAL_RATE_BYTES | Combined inbound bytes per second at the Compose gateway. Zero for unlimited. |
 | READY_HOURS / PAUSED_HOURS / FAILED_HOURS | 24 / 24 / 12 hours |

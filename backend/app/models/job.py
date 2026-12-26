@@ -1,7 +1,7 @@
 import time
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Column, Float, Integer, String
+from sqlalchemy import JSON, BigInteger, Column, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -49,3 +49,19 @@ class Job(Base):
             resumable=bool(self.validator),
             error=self.error,
         )
+
+
+class Chunk(Base):
+    """Only durable, fully received ranges have rows."""
+
+    __tablename__ = "download_chunks"
+    job_id = Column(
+        String, ForeignKey("downloads.id", ondelete="CASCADE"), primary_key=True
+    )
+    track = Column(String(8), primary_key=True)
+    start = Column(BigInteger, primary_key=True)
+    length = Column(Integer, nullable=False)
+    total = Column(BigInteger, nullable=False)
+    identity = Column(String(64), nullable=False)
+    validator = Column(String, nullable=True)
+    checksum = Column(String(64), nullable=False)

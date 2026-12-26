@@ -52,30 +52,34 @@ def main():
         validator = '"' + hashlib.sha256(content).hexdigest() + '"'
 
         class Blocks(httpx.SyncByteStream):
-            def __init__(self, offset):
+            def __init__(self, offset, end):
+                self.end = end
                 self.offset = offset
 
             def __iter__(self):
-                for start in range(self.offset, len(content), 65536):
+                for start in range(self.offset, self.end + 1, 65536):
                     time.sleep(0.09)
-                    yield content[start : start + 65536]
+                    yield content[start : min(start + 65536, self.end + 1)]
 
         @contextmanager
-        def sample(url, offset=0, tag=None, headers=None):
+        def sample(url, offset=0, tag=None, headers=None, *, end=None, pool=None):
+            ranged = offset or end is not None
+            if end is None:
+                end = len(content) - 1
             assert url == "https://media.example/test.mp4"
             assert not offset or tag == validator
             h = {
                 "content-type": "video/mp4",
                 "etag": validator,
-                "content-length": str(len(content) - offset),
+                "content-length": str(end + 1 - offset),
             }
-            if offset:
-                h["content-range"] = f"bytes {offset}-{len(content) - 1}/{len(content)}"
+            if ranged:
+                h["content-range"] = f"bytes {offset}-{end}/{len(content)}"
             with closing(
                 httpx.Response(
-                    206 if offset else 200,
+                    206 if ranged else 200,
                     request=httpx.Request("GET", url),
-                    stream=Blocks(offset),
+                    stream=Blocks(offset, end),
                     headers=h,
                 )
             ) as response:

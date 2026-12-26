@@ -7,13 +7,12 @@ from email.utils import parsedate_to_datetime
 from itertools import islice
 
 from app.core.config import env
-from app.providers.media import Problem, Temporary, guarded
+from app.providers.media import Problem, Temporary, _connect, guarded
 
 BLOCK = 65536
 SPAN = 2 * 1024 * 1024
 # The local DNS guard is process-wide. Serialize connection establishment,
 # leaving response body reads concurrent inside each prefork process.
-_connect = threading.Lock()
 
 
 def validator(headers):
