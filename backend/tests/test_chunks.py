@@ -41,7 +41,7 @@ def sample(monkeypatch):
             owner="local",
             status="DOWNLOADING",
             source=URL,
-            media={"convert": False, "platform": "Direct"},
+            media={"convert": False, "platform": "Direct", "ext": fmt["ext"]},
             size=len(data),
             retries=1,
         )

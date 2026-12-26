@@ -55,6 +55,7 @@ test("recover a committed partial file and export the correct bytes", async ({
   await page.reload();
   const download = page.waitForEvent("download");
   await page.getByText("Resume save").click();
+  expect((await download).suggestedFilename()).toBe("Sample - Vuta.mp4");
   expect(sha(await readFile(await (await download).path()))).toBe(sha(file));
   await expect(page.getByText("Saved in Vuta")).toBeVisible();
 });

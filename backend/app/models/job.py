@@ -1,3 +1,4 @@
+import re
 import time
 from uuid import uuid4
 
@@ -28,12 +29,26 @@ class Job(Base):
     validator = Column(String)
     error = Column(String)
 
+    @property
+    def filename(self):
+        title = self.media.get("title") or "Media"
+        stem = re.sub(
+            r'[<>:"/\\|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', "_", title
+        )
+        stem = re.sub(
+            r"(?i)(?: - Vuta)*(?:\.(?:mp4|webm|m4a|mp3))?$", "", stem.strip(" .")
+        )
+        # Leave room for the suffix and browser duplicate counters.
+        stem = stem.encode("utf-8")[:230].decode("utf-8", "ignore").strip(" .")
+        return f"{stem or 'Media'} - Vuta.{self.media['ext']}"
+
     def public(self):
         running = self.status == "DOWNLOADING"
         return dict(
             id=self.id,
             download_id=self.id,
             **self.media,
+            filename=self.filename,
             created=self.created,
             status=self.status,
             stage="server_processing"

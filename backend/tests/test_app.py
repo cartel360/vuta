@@ -121,6 +121,7 @@ def test_ranges():
     change(key, ["QUEUED"], "READY", size=6, done=6)
     path = base + "/" + key + "/file"
     r = c.get(path)
+    assert "Sample%20-%20Vuta.mp4" in r.headers["content-disposition"]
     assert r.headers["accept-ranges"] == "bytes"
     part = c.get(path, headers={"Range": "bytes=2-", "If-Range": r.headers["etag"]})
     assert (
@@ -601,3 +602,16 @@ def test_uncapped_large_tracks(monkeypatch):
         assert db.get(Job, j.id).done == 2200000000
     monkeypatch.setattr(providers, "limit", 500_000_000)
     assert all(m["audio"] for m, _ in p.inspect("https://youtu.be/gcjWsX34ds0"))
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Trip.M4A", "Trip - Vuta.mp3"),
+        ("Trip - Vuta.mp3", "Trip - Vuta.mp3"),
+        ("Nairobi / 夜", "Nairobi _ 夜 - Vuta.mp3"),
+        ("...", "Media - Vuta.mp3"),
+    ],
+)
+def test_export_name(title, expected):
+    assert Job(media={"title": title, "ext": "mp3"}).filename == expected

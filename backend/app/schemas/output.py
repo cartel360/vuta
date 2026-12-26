@@ -30,6 +30,7 @@ class Preview(BaseModel):
 
 
 class Download(Format):
+    filename: str
     id: UUID
     download_id: UUID
     created: float

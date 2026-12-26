@@ -298,7 +298,7 @@ def file(req: Request, key: UUID):
         raise HTTPException(416, "Request a single range.")
     response = Delivery(
         root / (j.id + ".media"),
-        filename=f"vuta-{key}.{j.media['ext']}",
+        filename=j.filename,
         media_type="application/octet-stream",
     )
     response.key = j.id

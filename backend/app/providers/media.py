@@ -3,6 +3,7 @@ import ipaddress
 import re
 import socket
 import threading
+from email.message import Message
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
@@ -192,8 +193,13 @@ class DirectSource:
             }.get(r.headers.get("content-type", "").split(";")[0])
             if not ext:
                 raise Problem("Expected a direct MP4, WebM, M4A or MP3 media link.")
+            disposition = Message()
+            disposition["Content-Disposition"] = r.headers.get(
+                "content-disposition", ""
+            )
+            name = (disposition.get_filename() or "").replace("\\", "/").split("/")[-1]
             return {
-                "title": unquote(urlsplit(url).path.split("/")[-1]) or "Media",
+                "title": name or unquote(urlsplit(url).path.split("/")[-1]) or "Media",
                 "formats": [
                     {
                         "format_id": "direct",

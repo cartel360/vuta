@@ -15,6 +15,7 @@ export type Media = {
   size?: number;
 };
 export type Job = Media & {
+  filename?: string;
   id: string;
   status: string;
   created: number;
@@ -80,7 +81,12 @@ export const capable = () =>
 export function exportFile(url: string, j: Job) {
   const a = document.createElement("a");
   a.href = url;
-  a.download = "vuta-" + j.id + "." + j.ext;
+  // Older offline jobs predate the API filename field.
+  const stem = j.title
+    .replace(/[<>:"/\\|?*]/g, "_")
+    .trim()
+    .replace(/(?: - Vuta)*(?:\.(?:mp4|webm|m4a|mp3))?$/i, "");
+  a.download = j.filename ?? (stem || "Media") + " - Vuta." + j.ext;
   a.click();
 }
 export async function openSaved(j: Job) {

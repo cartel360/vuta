@@ -24,6 +24,7 @@ test("inspect, pause, resume and save via FastAPI and Celery", async ({
   });
   const save = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save to device" }).click();
+  expect((await save).suggestedFilename()).toBe("test - Vuta.mp4");
   const payload = await readFile(await (await save).path());
   const expected = await (await request.get("/api/test-checksum")).json();
   expect(createHash("sha256").update(payload).digest("hex")).toBe(
