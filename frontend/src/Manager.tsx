@@ -50,8 +50,25 @@ export function Row({
 }) {
   const status = j.status,
     id = j.id;
+  const canRecover =
+    status === "FAILED" &&
+    (j.error?.startsWith("No continuation validator.") ||
+      j.error?.startsWith("Network interrupted.") ||
+      (j.downloaded_bytes > 0 && !j.error?.includes("Retry to restart")));
   const action = async (a: string) => {
-    await api("downloads/" + id + "/" + a, {});
+    if (
+      a === "retry" &&
+      canRecover &&
+      !confirm(
+        "Restarting discards the partial file. Choose Resume instead to keep it. Restart?",
+      )
+    )
+      return;
+    const updated = await api<Job>("downloads/" + id + "/" + a, {});
+    if (a === "resume" && updated.status === "FAILED")
+      throw Error(
+        "This server cannot resume the saved job. Check that the API and worker are up to date.",
+      );
     refresh();
   };
   const remove = async () => {
@@ -71,6 +88,8 @@ export function Row({
         : status === "READY"
           ? "Ready to save"
           : status.toLowerCase();
+  const verifying =
+    status === "DOWNLOADING" && j.error?.startsWith("Verifying saved bytes");
   const start = () => run(transfer(j));
   const speed = device ? s.speed : j.speed_bytes_per_second;
   const eta = device
@@ -97,12 +116,13 @@ export function Row({
           <progress max="100" value={progress ?? undefined} />
         )}
         <div className="state">
-          {label}{" "}
-          {progress != null &&
+          {verifying ? j.error : label}{" "}
+          {!verifying &&
+            progress != null &&
             (device || status === "DOWNLOADING") &&
             " · " + progress.toFixed(1) + "%"}{" "}
           {!!speed && " · " + bytes(speed) + "/s"}{" "}
-          {eta != null && " · " + eta + "s left"}
+          {!verifying && eta != null && " · " + eta + "s left"}
         </div>
         <details>
           <summary>Details</summary>
@@ -114,7 +134,13 @@ export function Row({
           <br />
           {j.creator} {j.duration && j.duration + " seconds"}
         </details>
-        {(j.error || s?.error) && <p role="alert">{j.error || s?.error}</p>}
+        {!verifying && (j.error || s?.error) && (
+          <p role={canRecover ? "status" : "alert"}>
+            {j.error?.startsWith("No continuation validator.")
+              ? "Saved partial file available. Resume will verify the existing bytes before continuing."
+              : j.error || s?.error}
+          </p>
+        )}
       </div>
       <div className="actions">
         {["DOWNLOADING", "PROCESSING", "QUEUED"].includes(status) && (
@@ -123,7 +149,7 @@ export function Row({
             Pause
           </Button>
         )}
-        {status === "PAUSED" && (
+        {(status === "PAUSED" || canRecover) && (
           <Button onClick={() => run(action("resume"))}>
             <Play />
             Resume

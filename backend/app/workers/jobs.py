@@ -12,6 +12,7 @@ from app.models.job import Job
 from app.providers.media import Problem, Temporary, length, provider, stream
 from app.repositories.jobs import active, change
 from app.services.downloader import download
+from app.services.ranges import blocks, validator
 from app.services.storage import lock, space
 
 
@@ -41,16 +42,20 @@ def retrieve(j, path, f=None, completed=0, remaining=0):
     paired = bool(j.media.get("audio_id"))
     expected = f.get("filesize") if paired else j.size
     offset = path.stat().st_size if path.exists() else 0
-    if offset and not j.validator:
-        raise Problem("No continuation validator. Retry to restart from zero.")
+    replay = bool(offset and not j.validator)
     with stream(
-        f["url"], offset, j.validator if offset else None, f.get("http_headers")
+        f["url"],
+        0 if replay else offset,
+        j.validator if offset else None,
+        f.get("http_headers"),
     ) as r:
-        tag = r.headers.get("etag", "")
-        if not tag.startswith('"'):
-            tag = None
+        tag = validator(r.headers)
         size = length(r)
-        if offset:
+        if offset and r.status_code == 200:
+            if j.validator and tag and tag != j.validator:
+                raise Problem("Source changed. Retry to restart.")
+            replay = True
+        if offset and not replay:
             match = re.fullmatch(
                 r"bytes (\d+)-(\d+)/(\d+)", r.headers.get("content-range", "")
             )
@@ -71,6 +76,10 @@ def retrieve(j, path, f=None, completed=0, remaining=0):
             raise Problem("Not enough temporary storage for this download.")
         done = offset
         start = last = time.monotonic()
+        last_disk = start
+        checked = 0
+        if replay and size and offset > size:
+            raise Problem("Source is shorter than the saved part. Retry to restart.")
 
         def checkpoint():
             if not change(
@@ -81,8 +90,11 @@ def retrieve(j, path, f=None, completed=0, remaining=0):
                 size=completed + size + remaining
                 if size and remaining is not None
                 else None,
-                validator=tag,
-                speed=(done - offset) / max(0.01, time.monotonic() - start),
+                validator=None if replay and checked < offset else tag,
+                error=f"Verifying saved bytes · {checked * 100 / offset:.1f}%"
+                if replay and checked < offset
+                else None,
+                speed=(done - offset + checked) / max(0.01, time.monotonic() - start),
             ):
                 raise Stop()
 
@@ -91,17 +103,57 @@ def retrieve(j, path, f=None, completed=0, remaining=0):
             path.unlink(missing_ok=True)
 
         def hook(event):
-            nonlocal done, last
+            nonlocal done, last, last_disk
             done = event["downloaded_bytes"]
             if limit and completed + done + (remaining or 0) > limit:
                 raise Problem("File too large.")
             if time.monotonic() - last > 0.4 and event["status"] != "finished":
-                if not space():
-                    raise Problem("Temporary storage full. Free space and retry.")
+                if time.monotonic() - last_disk >= 3:
+                    if not space():
+                        raise Problem("Temporary storage full. Free space and retry.")
+                    last_disk = time.monotonic()
                 checkpoint()
                 last = time.monotonic()
 
-        download(r, path, offset, hook)
+        if j.attempts:
+            r.extensions.pop("vuta_client", None)
+        reads = blocks(r, 0 if replay else offset, size, tag)
+        if replay:
+            # Without an If-Range validator never splice unverified bytes.
+            # Compare the full saved prefix in one fresh response, then append.
+            from contextlib import closing
+
+            rate = int(env("RATE_BYTES", "0"))
+            with closing(reads), path.open("r+b") as out:
+                for block in reads:
+                    n = min(len(block), offset - checked)
+                    if n and out.read(n) != block[:n]:
+                        raise Problem(
+                            "Saved bytes differ from the source. Retry to restart."
+                        )
+                    checked += n
+                    if size and out.tell() + len(block) - n > size:
+                        raise Problem(
+                            "Source exceeded its declared size. Retry to restart."
+                        )
+                    if n < len(block):
+                        out.write(block[n:])
+                    if rate:
+                        time.sleep(
+                            max(0, (out.tell() / rate) - (time.monotonic() - start))
+                        )
+                    hook(
+                        {
+                            "downloaded_bytes": max(offset, out.tell()),
+                            "status": "downloading",
+                        }
+                    )
+                    if size and out.tell() == size:
+                        break
+                if checked < offset:
+                    raise Temporary()
+        else:
+            download(r, path, offset, hook, reads)
         checkpoint()
         if (
             not done
@@ -127,9 +179,19 @@ def retrieve_pair(j, path):
     track = provider.resolve(j)
     sound = track["sound"]
     if not video.exists():
-        retrieve(j, path, track, remaining=sound.get("filesize"))
+        if not (
+            path.exists()
+            and path.stat().st_size == track.get("filesize")
+            and j.done == path.stat().st_size
+        ):
+            retrieve(j, path, track, remaining=sound.get("filesize"))
         path.replace(video)
-    retrieve(j, path, sound, completed=video.stat().st_size)
+    if not (
+        path.exists()
+        and path.stat().st_size == sound.get("filesize")
+        and j.done == partial_size(j.id)
+    ):
+        retrieve(j, path, sound, completed=video.stat().st_size)
     path.replace(audio)
 
 
@@ -244,12 +306,7 @@ def run(key):
                 raise Problem("Storage full. Try later.")
             if paired:
                 retrieve_pair(j, path)
-            elif not (
-                j.done
-                and j.done == j.size
-                and path.exists()
-                and path.stat().st_size == j.done
-            ):
+            elif not (j.size and path.exists() and path.stat().st_size == j.size):
                 retrieve(j, path)
             if not change(key, ["DOWNLOADING"], "PROCESSING"):
                 raise Stop()
@@ -269,20 +326,25 @@ def run(key):
             pass
         except Temporary, httpx.TransportError:
             if j.attempts < j.retries:
-                change(
+                delay = 2 ** (j.attempts + 1) + random.random()
+                scheduled = change(
                     key,
                     active[:2],
                     "QUEUED",
                     attempts=j.attempts + 1,
-                    due=time.time() + 2 ** (j.attempts + 1) + random.random(),
+                    done=partial_size(key),
+                    due=time.time() + delay,
                     error="Network interrupted. Retry scheduled.",
                 )
+                if scheduled:
+                    run.apply_async(args=[key], countdown=delay + 0.1)
             else:
                 change(
                     key,
                     active[:2],
                     "FAILED",
-                    error="Network interrupted. Retry to restart.",
+                    error="Network interrupted. Resume to continue.",
+                    done=partial_size(key),
                 )
         except Problem as e:
             change(key, active[:2], "FAILED", error=str(e))

@@ -58,6 +58,8 @@ On macOS use containers for worker isolation and to avoid platform-specific fork
 | MAX_BYTES / MAX_SECONDS | 0 removes the per-file cap. Set a positive byte count to opt into a cap. Duration defaults to 7200 seconds. |
 | MAX_STORAGE | 20000000000 byte admission threshold. Also enforce a filesystem quota. |
 | WORKERS / RATE_BYTES | Three worker slots in Compose. Bytes per second per retrieval, zero for unlimited. |
+| PARALLEL_RANGES | 1 enables two concurrent reads on eligible range-capable sources. Set 0 for sequential retrieval. |
+| TASK_TIMEOUT | 21600 seconds per worker task. |
 | GLOBAL_RATE_BYTES | Combined inbound bytes per second at the Compose gateway. Zero for unlimited. |
 | READY_HOURS / PAUSED_HOURS / FAILED_HOURS | 24 / 24 / 12 hours |
 | HISTORY_DAYS | 30 days after expiry or cancellation |
@@ -93,4 +95,4 @@ React, strict TypeScript, Vite, Tailwind, a local shadcn-style Button using Radi
 - [Browser capabilities](docs/browser-compatibility.md)
 - [Outstanding work](docs/roadmap.md) and [verification record](PROGRESS.md)
 
-Vuta supports progressive HTTPS files and compatible separate YouTube video and audio tracks. The Video tab pairs MP4 with M4A and WebM with WebM audio, then FFmpeg muxes them without re-encoding. The displayed combined size excludes final container overhead. Platform extraction availability varies. DRM, login, playlists and live media are outside this implementation. Resume depends on the origin honoring ranges and a strong ETag. Offline metadata and browser files may be evicted. This is a single-host MVP. Review the security and deployment notes before exposing it publicly.
+Vuta supports progressive HTTPS files and compatible separate YouTube video and audio tracks. The Video tab pairs MP4 with M4A and WebM with WebM audio, then FFmpeg muxes them without re-encoding. The displayed combined size excludes final container overhead. Platform extraction availability varies. DRM, login, playlists and live media are outside this implementation. Efficient resume uses validated ranges. When no reliable validator is available, Resume re-reads and verifies the saved prefix before appending. Retry from start discards partial data. Offline metadata and browser files may be evicted. This is a single-host MVP. Review the security and deployment notes before exposing it publicly.

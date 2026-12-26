@@ -242,7 +242,11 @@ def apply(req, key, action):
 
 @app.post(base + "/bulk/{action}", response_model=list[Download])
 def bulk(req: Request, action: Literal["pause", "resume"]):
-    return [apply(req, j["id"], action) for j in listing(req.state.owner)]
+    return [
+        apply(req, j["id"], action)
+        for j in listing(req.state.owner)
+        if action != "resume" or j["status"] == "PAUSED"
+    ]
 
 
 @app.post(base + "/{key}/{action}", response_model=Download)

@@ -107,3 +107,21 @@ it("switches between paired video and audio and keeps the original ticket index"
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
   expect(JSON.parse(fetch.mock.calls[3][1].body).choice).toBe(1);
 });
+it("offers a non-destructive resume after the previous missing validator failure", async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementation(async () => Response.json({ status: "QUEUED" }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <Row
+      j={{
+        ...job,
+        status: "FAILED",
+        error: "No continuation validator. Retry to restart from zero.",
+      }}
+      refresh={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  expect(fetch.mock.calls[0][0]).toBe("/api/v1/downloads/abc/resume");
+});

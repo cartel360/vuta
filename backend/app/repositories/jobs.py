@@ -21,8 +21,24 @@ def change(key, states, target, **values):
         ).rowcount
 
 
+recoverable = {
+    "No continuation validator. Retry to restart from zero.",
+    "Network interrupted. Retry to restart.",
+    "Network interrupted. Resume to continue.",
+}
+
+
 def control(job, action):
     target = rules[action].get(job.status)
+    if (
+        action == "resume"
+        and job.status == "FAILED"
+        and (
+            job.error in recoverable
+            or (job.done and "Retry to restart" not in (job.error or ""))
+        )
+    ):
+        target = "QUEUED"
     if target:
         extra = {"error": None, "attempts": 0, "due": 0} if target == "QUEUED" else {}
         if action == "retry":

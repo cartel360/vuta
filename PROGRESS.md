@@ -41,3 +41,8 @@ Added compatible MP4/M4A and WebM video/audio pairs, track-aware recovery and FF
 
 ## Large files
 MAX_BYTES=0 disables the individual size cap across inspection, retrieval and processing. Aggregate storage and free-space checks remain. Migration 002 widens PostgreSQL counters and retains SQLite's native 64-bit integers. Verified 44 backend tests, five frontend tests, lint, build, migration check and Compose validation. Live Chrome inspection displayed 12 video choices including 2.70 GB 1080p MP4. Multi-gigabyte delivery was not exercised.
+
+## Recovery and throughput
+The missing-validator failure now offers Resume on legacy rows. Strong ETags and qualifying Last-Modified dates permit validated range transfers. Without those, the worker compares the entire partial file to a fresh response before appending. The UI shows verification progress separately. Failed processing can reuse complete input tracks. Rate-unlimited, eligible range sources use bounded parallel reads. The OPFS worker writes in place and flushes periodically, with a writable-stream fallback.
+
+Validated 50 backend tests, six frontend unit tests, five browser checks and one integrated browser/worker test. The reported 29,818,880 of 29,873,073 byte boundary was reproduced using synthetic bytes with a matching final checksum. The 24 MiB device writer test also matched its source. The controlled per-connection latency comparison measured 9.57 MiB/s sequentially and 19.13 MiB/s with two reads. This does not predict upstream network performance. The local API and worker were restarted and the readiness check passed. No live media was downloaded for testing.

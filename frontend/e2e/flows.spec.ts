@@ -129,3 +129,30 @@ test("offline navigation after shell installation", async ({
   await expect(page.getByText("Saved metadata")).toBeVisible();
   await expect(page.getByText(/Offline ·/)).toBeVisible();
 });
+test("streams a large ready file through the OPFS worker with an exact export", async ({
+  page,
+}) => {
+  const data = Buffer.alloc(24 * 1024 * 1024 + 54193, 117);
+  data.write("end", data.length - 3);
+  const job = {
+    id: "large",
+    platform: "Direct",
+    ext: "mp4",
+    status: "READY",
+    title: "Large fixture",
+    total_bytes: data.length,
+    downloaded_bytes: data.length,
+    created: 5,
+  };
+  await page.route("**/api/v1/downloads?*", (r) => r.fulfill({ json: [job] }));
+  await page.route("**/api/v1/downloads/large/file", (r) =>
+    r.fulfill({ body: data, headers: { etag: '"large"' } }),
+  );
+  await page.goto("/downloads");
+  const download = page.waitForEvent("download");
+  const worker = page.waitForEvent("worker");
+  await page.getByText("Save to device").click();
+  expect((await worker).url()).toContain("opfs.worker");
+  expect(sha(await readFile(await (await download).path()))).toBe(sha(data));
+  await expect(page.getByText("Saved in Vuta")).toBeVisible();
+});

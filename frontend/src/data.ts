@@ -1,3 +1,4 @@
+import { deviceWriter } from "./writer";
 import Dexie, { type Table } from "dexie";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -148,13 +149,13 @@ export async function transfer(j: Job) {
     controllers.set(id, c);
     let offset = 0,
       etag = "";
-    let committed = 0;
-    let writer: FileSystemWritableFileStream | undefined;
+    let handle: FileSystemFileHandle | undefined;
+    let writer: Awaited<ReturnType<typeof deviceWriter>> | undefined;
     try {
       const dir = await navigator.storage.getDirectory();
-      const handle = await dir.getFileHandle(id, { create: true });
+      handle = await dir.getFileHandle(id, { create: true });
       const old = await db.saves.get(id);
-      committed = offset = (await handle.getFile()).size;
+      offset = (await handle.getFile()).size;
       etag = old?.etag || "";
       if (offset && !etag)
         throw Error("Missing validator. Clear this copy to restart.");
@@ -183,27 +184,20 @@ export async function transfer(j: Job) {
       )
         throw Error("File changed. Clear the local copy before restarting.");
       etag = r.headers.get("etag")!;
+      await db.saves.put({ id, offset, etag, state: "TRANSFERRING" });
+      writer = await deviceWriter(handle, offset);
       const reader = r.body.getReader();
       const started = performance.now(),
         initial = offset;
-      let checkpoint = offset,
-        last = 0;
+      let last = 0;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         if (!wifiAllowed())
           throw Error("Waiting for Wi-Fi. Resume once connected.");
-        if (!writer) {
-          writer = await handle.createWritable({ keepExistingData: true });
-          await writer.seek(offset);
-        }
+        const count = value.byteLength;
         await writer.write(value);
-        offset += value.length;
-        if (offset - checkpoint >= 16777216) {
-          await writer.close();
-          writer = undefined;
-          committed = checkpoint = offset;
-        }
+        offset += count;
         if (Date.now() - last > 350) {
           const elapsed = (performance.now() - started) / 1000;
           await db.saves.put({
@@ -216,22 +210,21 @@ export async function transfer(j: Job) {
           last = Date.now();
         }
       }
-      await writer?.close();
+      const pending = writer;
       writer = undefined;
-      committed = offset;
+      await pending.close();
+      offset = (await handle.getFile()).size;
       if (offset !== j.total_bytes)
         throw Error("Interrupted. Resume to finish.");
       await db.saves.put({ id, offset, etag, state: "COMPLETED" });
       await openSaved(j);
     } catch (e) {
-      if (writer)
-        await writer
-          .close()
-          .then(() => {
-            committed = offset;
-          })
-          .catch(() => {});
-      offset = committed;
+      await writer?.close().catch(() => {});
+      if (handle)
+        offset = await handle
+          .getFile()
+          .then((file) => file.size)
+          .catch(() => offset);
       await db.saves.put({
         id,
         offset,

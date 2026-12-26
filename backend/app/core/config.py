@@ -20,7 +20,7 @@ queue = Celery("vuta", broker=broker, include=["app.workers.jobs"])
 queue.conf.update(
     worker_prefetch_multiplier=1,
     task_ignore_result=True,
-    task_time_limit=3600,
+    task_time_limit=int(env("TASK_TIMEOUT", "21600")),
     beat_schedule={"recover": {"task": "maintain", "schedule": 30.0}},
 )
 engine = create_engine(env("DATABASE_URL", "sqlite:///vuta.db"), pool_pre_ping=True)

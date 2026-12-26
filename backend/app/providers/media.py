@@ -116,7 +116,11 @@ def stream(url, offset=0, tag=None, headers=None):
     h["Accept-Encoding"] = "identity"
     if offset:
         h.update({"Range": f"bytes={offset}-", "If-Range": tag})
-    with httpx.Client(timeout=15, trust_env=False, proxy=env("EGRESS_PROXY")) as client:
+    with httpx.Client(
+        timeout=httpx.Timeout(45, connect=12),
+        trust_env=False,
+        proxy=env("EGRESS_PROXY"),
+    ) as client:
         for _ in range(5):
             host(url)
             with guarded():
@@ -130,7 +134,7 @@ def stream(url, offset=0, tag=None, headers=None):
                 if r.status_code >= 500 or r.status_code in (408, 429):
                     raise Temporary()
                 if (
-                    r.status_code != (206 if offset else 200)
+                    r.status_code not in ((200, 206) if offset else (200,))
                     or r.headers.get("content-encoding", "identity") != "identity"
                 ):
                     raise Problem(
@@ -138,6 +142,7 @@ def stream(url, offset=0, tag=None, headers=None):
                         if offset
                         else "Media unavailable or restricted. Check permissions."
                     )
+                r.extensions["vuta_client"] = client
                 yield r
                 return
     raise Problem("Too many redirects.")

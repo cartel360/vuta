@@ -31,6 +31,7 @@ def setup(monkeypatch):
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     monkeypatch.setattr(jobs.run, "delay", lambda key: None)
+    monkeypatch.setattr(jobs.run, "apply_async", lambda **kwargs: None)
     monkeypatch.setattr(
         jobs.inspect_media, "delay", lambda key: jobs.inspect_media(key)
     )

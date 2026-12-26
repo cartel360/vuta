@@ -1,5 +1,7 @@
 """Run yt-dlp continuation over an already validated HTTP response."""
 
+from contextlib import closing
+
 from yt_dlp import YoutubeDL
 from yt_dlp.downloader.http import HttpFD
 
@@ -7,8 +9,7 @@ from app.core.config import env, limit
 from app.providers.media import Problem, Quiet
 
 
-def download(response, path, offset, progress):
-    blocks = response.iter_bytes(65536)
+def download(response, path, offset, progress, blocks):
 
     class Body:
         headers = response.headers
@@ -27,6 +28,11 @@ def download(response, path, offset, progress):
             return Body()
 
     class Partial(HttpFD):
+        def sanitize_open(self, *args, **kwargs):
+            stream, name = super().sanitize_open(*args, **kwargs)
+            self.output = stream
+            return stream, name
+
         def temp_name(self, filename):
             return str(path)
 
@@ -45,12 +51,22 @@ def download(response, path, offset, progress):
         "noresizebuffer": True,
         "updatetime": False,
     }
-    with Checked(settings, auto_init=False) as dl:
+
+    with closing(blocks), Checked(settings, auto_init=False) as dl:
         fd = Partial(dl, settings)
         fd.add_progress_hook(progress)
-        target = path
-        if not fd.real_download(
-            str(target),
-            {"url": str(response.url), "id": path.stem, "title": "media", "ext": "mp4"},
-        ):
-            raise Problem("Retrieval failed.")
+        try:
+            if not fd.real_download(
+                str(path),
+                {
+                    "url": str(response.url),
+                    "id": path.stem,
+                    "title": "media",
+                    "ext": "mp4",
+                },
+            ):
+                raise Problem("Retrieval failed.")
+        finally:
+            # Close and flush immediately if a hook or transport stops the loop.
+            if getattr(fd, "output", None) is not None:
+                fd.output.close()
