@@ -81,7 +81,7 @@ def test_99_percent_and_local_corruption(sample, monkeypatch):
 
     monkeypatch.setenv("CHUNK_CONNECTIONS", "1")
     upstream(monkeypatch, data, fail_last)
-    with pytest.raises(Problem, match="interrupted"):
+    with pytest.raises(Temporary):
         transfer(j, path, f, 0, 0)
     assert chunks.stored(j.id) == 8 * SPAN
     assert jobs.partial_size(j.id) == 8 * SPAN
@@ -106,7 +106,7 @@ def test_corrupted_chunk_only(sample, monkeypatch):
             raise Temporary()
 
     upstream(monkeypatch, data, fail)
-    with pytest.raises(Problem):
+    with pytest.raises(Temporary):
         transfer(j, path, f, 0, 0)
     with chunks.spool(j.id, "main").open("r+b") as out:
         out.seek(2 * SPAN + 101)
@@ -119,6 +119,7 @@ def test_corrupted_chunk_only(sample, monkeypatch):
 
 def test_single_chunk_retries_and_parallelism(sample, monkeypatch):
     j, path, f, data = sample
+    j.retries = 2
     seen = Counter()
     active = peak = 0
     lock = threading.Lock()
@@ -222,3 +223,28 @@ def test_http_ranges_reject_changed_validator(sample, monkeypatch):
         transfer(job, path, fmt, 0, 0)
     assert chunks.stored(job.id) == SPAN
     assert not path.exists()
+
+
+def test_worker_auto_resumes_last_chunk(sample, monkeypatch):
+    j, path, fmt, data = sample
+    change(j.id, ["DOWNLOADING"], "QUEUED", owner="worker-" + j.id)
+    monkeypatch.setenv("CHUNK_CONNECTIONS", "1")
+    monkeypatch.setattr(media.provider, "resolve", lambda _: fmt)
+    monkeypatch.setattr(jobs, "process", lambda _, src, dest: src.replace(dest))
+    scheduled = []
+    monkeypatch.setattr(jobs.run, "apply_async", lambda **kw: scheduled.append(kw))
+
+    def interrupt(url, start, end):
+        if end == len(data) - 1:
+            raise Temporary()
+
+    upstream(monkeypatch, data, interrupt)
+    jobs.run(j.id)
+    assert scheduled[0]["args"] == [j.id]
+    assert scheduled[0]["countdown"] >= 2
+    assert chunks.stored(j.id) == 8 * SPAN
+    calls = upstream(monkeypatch, data)
+    assert change(j.id, ["QUEUED"], "QUEUED", due=0)
+    jobs.run(*scheduled[0]["args"])
+    assert calls == [(URL, 8 * SPAN, len(data) - 1)]
+    assert path.with_suffix(".media").read_bytes() == data

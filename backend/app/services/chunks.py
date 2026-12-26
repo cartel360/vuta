@@ -31,8 +31,12 @@ class Unsupported(Exception):
     """The origin requires a single, continuous transfer."""
 
 
-class Exhausted(Problem):
-    """Do not multiply per-range retries by retrying the whole task."""
+class ChunkInterrupted(Temporary):
+    """Carry the inline retry count into the worker retry budget."""
+
+    def __init__(self, retries_used):
+        super().__init__("Network interrupted.")
+        self.retries_used = retries_used
 
 
 def version(job, fmt, url, total):
@@ -268,10 +272,9 @@ def transfer(job, path, fmt, completed, remaining):
                                 break
                             except Temporary, httpx.TransportError:
                                 count = retries.get(n, 0)
-                                if count >= job.retries:
-                                    raise Exhausted(
-                                        "Network interrupted. Resume to continue."
-                                    ) from None
+                                # Reserve retries for a fresh connection and provider URL.
+                                if count or job.attempts or job.retries < 2:
+                                    raise ChunkInterrupted(count) from None
                                 retries[n] = count + 1
                                 window = max(1, window // 2)
                                 successes = 0

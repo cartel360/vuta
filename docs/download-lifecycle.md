@@ -14,3 +14,9 @@ Device TRANSFERRING, PAUSED and COMPLETED are independent. Web Locks serialize s
 
 ## Separate tracks
 YouTube video-only tracks are offered when a compatible authorized audio track fits the size budget. The two format IDs are saved together. A completed first track survives pause and worker recovery. Only the current track uses the partial file and validator. The worker combines the local streams using explicit FFmpeg maps and stream copy. The manager reports aggregate input progress until READY, when it switches to the measured output size. Cancellation and expiry clean up both tracks.
+
+## Automatic resume
+
+Settings → Retry interruptions enables up to three retries by default. Retry limit controls the number. Server jobs use the settings saved when they were queued. After a temporary failure the worker can retry a range inline, then schedule a fresh attempt using the saved progress. Pausing or cancelling a queued job prevents the scheduled task from continuing it.
+
+While Vuta stays open, supported device saves retry network errors, temporary HTTP failures and incomplete transfers from the committed file length. The browser waits for connectivity and respects Wi-Fi only. Pause save stops a pending retry. After a page reload, a manual pause or an exhausted retry limit, use Resume save. Downloads handled entirely by the browser follow its own retry behavior. A source mismatch or storage problem requires user action.

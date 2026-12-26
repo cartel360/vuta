@@ -12,7 +12,7 @@ from app.models.job import Job
 from app.providers.media import Problem, Temporary, length, provider, stream
 from app.repositories import chunks
 from app.repositories.jobs import active, change
-from app.services.chunks import Stop, transfer
+from app.services.chunks import ChunkInterrupted, Stop, transfer
 from app.services.downloader import download
 from app.services.ranges import blocks, validator
 from app.services.storage import lock, space
@@ -325,17 +325,20 @@ def run(key):
             chunks.clear(key)
         except Stop:
             pass
-        except Temporary, httpx.TransportError:
-            if j.attempts < j.retries:
-                delay = 2 ** (j.attempts + 1) + random.random()
+        except (Temporary, httpx.TransportError) as exc:
+            attempts = j.attempts + (
+                exc.retries_used if isinstance(exc, ChunkInterrupted) else 0
+            )
+            if attempts < j.retries:
+                delay = 2 ** (attempts + 1) + random.random()
                 scheduled = change(
                     key,
                     active[:2],
                     "QUEUED",
-                    attempts=j.attempts + 1,
+                    attempts=attempts + 1,
                     done=partial_size(key),
                     due=time.time() + delay,
-                    error="Network interrupted. Retry scheduled.",
+                    error=f"Network interrupted. Auto-resume scheduled ({attempts + 1}/{j.retries}).",
                 )
                 if scheduled:
                     run.apply_async(args=[key], countdown=delay + 0.1)

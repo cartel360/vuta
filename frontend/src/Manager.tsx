@@ -178,7 +178,7 @@ export function Row({
             </Button>
           )
         )}
-        {s?.error && status === "READY" && (
+        {s?.error && s.state === "PAUSED" && status === "READY" && (
           <Button
             onClick={() =>
               wifiAllowed()

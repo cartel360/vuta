@@ -157,3 +157,59 @@ test("streams a large ready file through the OPFS worker with an exact export", 
   expect(sha(await readFile(await (await download).path()))).toBe(sha(data));
   await expect(page.getByText("Saved in Vuta")).toBeVisible();
 });
+
+for (const pause of [false, true]) {
+  test(
+    pause
+      ? "pause cancels pending automatic save"
+      : "automatically resumes a truncated save",
+    async ({ page }) => {
+      const data = Buffer.from("automatic recovery");
+      const job = {
+        id: "auto",
+        title: "Recovery",
+        platform: "Direct",
+        ext: "mp4",
+        status: "READY",
+        total_bytes: data.length,
+        downloaded_bytes: data.length,
+        created: 1,
+      };
+      await page.route("**/api/v1/downloads?*", (r) =>
+        r.fulfill({ json: [job] }),
+      );
+      let calls = 0;
+      await page.route("**/api/v1/downloads/auto/file", (r) => {
+        if (++calls === 1)
+          return r.fulfill({
+            body: data.subarray(0, 5),
+            headers: { etag: '"v1"' },
+          });
+        expect(r.request().headers()["range"]).toBe("bytes=5-");
+        expect(r.request().headers()["if-range"]).toBe('"v1"');
+        return r.fulfill({
+          status: 206,
+          body: data.subarray(5),
+          headers: {
+            etag: '"v1"',
+            "content-range": `bytes 5-${data.length - 1}/${data.length}`,
+          },
+        });
+      });
+      await page.goto("/downloads");
+      await page.getByText("Save to device").click();
+      await expect(page.getByText(/Auto-resuming/)).toBeVisible();
+      if (pause) {
+        await page.getByText("Pause save").click();
+        await expect(page.getByText("Resume save")).toBeVisible();
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        await page.waitForTimeout(2200);
+        expect(calls).toBe(1);
+      } else {
+        const download = await page.waitForEvent("download", { timeout: 8000 });
+        expect(await readFile(await download.path())).toEqual(data);
+        expect(calls).toBe(2);
+      }
+    },
+  );
+}

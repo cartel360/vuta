@@ -145,6 +145,27 @@ export function wifiAllowed() {
     !usePrefs.getState().wifi || !type || type === "unknown" || type === "wifi"
   );
 }
+class NetworkInterruption extends Error {}
+
+function waitForRetry(signal: AbortSignal, delay: number) {
+  return new Promise<void>((resolve) => {
+    function check() {
+      if (!signal.aborted && (!navigator.onLine || !wifiAllowed())) {
+        timer = setTimeout(check, 1000);
+        return;
+      }
+      clearTimeout(timer);
+      signal.removeEventListener("abort", check);
+      window.removeEventListener("online", check);
+      resolve();
+    }
+    let timer = setTimeout(check, delay);
+    window.addEventListener("online", check);
+    signal.addEventListener("abort", check);
+    if (signal.aborted) check();
+  });
+}
+
 export async function transfer(j: Job) {
   if (!wifiAllowed()) throw Error("Connect to Wi-Fi or disable Wi-Fi only.");
   const id = j.id;
@@ -153,91 +174,130 @@ export async function transfer(j: Job) {
     if (!lock) return;
     const c = new AbortController();
     controllers.set(id, c);
-    let offset = 0,
-      etag = "";
-    let handle: FileSystemFileHandle | undefined;
-    let writer: Awaited<ReturnType<typeof deviceWriter>> | undefined;
     try {
-      const dir = await navigator.storage.getDirectory();
-      handle = await dir.getFileHandle(id, { create: true });
-      const old = await db.saves.get(id);
-      offset = (await handle.getFile()).size;
-      etag = old?.etag || "";
-      if (offset && !etag)
-        throw Error("Missing validator. Clear this copy to restart.");
-      await db.saves.put({ id, offset, etag, state: "TRANSFERRING" });
-      if (offset && offset === j.total_bytes && etag) {
-        await db.saves.put({ id, offset, etag, state: "COMPLETED" });
-        await openSaved(j);
-        return;
-      }
-      const r = await fetch(fileUrl(id), {
-        signal: c.signal,
-        headers: offset
-          ? { Range: "bytes=" + offset + "-", "If-Range": etag }
-          : {},
-      });
-      if (r.status === 416)
-        throw Error("Invalid byte offset. Clear this copy to restart.");
-      if (!r.body || !r.ok || !r.headers.get("etag"))
-        throw Error("File unavailable. Check expiry or clear the local copy.");
-      if (
-        offset &&
-        (r.status !== 206 ||
-          r.headers.get("etag") !== etag ||
-          r.headers.get("content-range") !==
-            `bytes ${offset}-${Number(j.total_bytes) - 1}/${j.total_bytes}`)
-      )
-        throw Error("File changed. Clear the local copy before restarting.");
-      etag = r.headers.get("etag")!;
-      await db.saves.put({ id, offset, etag, state: "TRANSFERRING" });
-      writer = await deviceWriter(handle, offset);
-      const reader = r.body.getReader();
-      const started = performance.now(),
-        initial = offset;
-      let last = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!wifiAllowed())
-          throw Error("Waiting for Wi-Fi. Resume once connected.");
-        const count = value.byteLength;
-        await writer.write(value);
-        offset += count;
-        if (Date.now() - last > 350) {
-          const elapsed = (performance.now() - started) / 1000;
+      for (let attempt = 0; ; attempt++) {
+        const request = new AbortController();
+        let offset = 0,
+          etag = "";
+        let handle: FileSystemFileHandle | undefined;
+        let writer: Awaited<ReturnType<typeof deviceWriter>> | undefined;
+        try {
+          const dir = await navigator.storage.getDirectory();
+          handle = await dir.getFileHandle(id, { create: true });
+          const old = await db.saves.get(id);
+          offset = (await handle.getFile()).size;
+          etag = old?.etag || "";
+          if (offset && !etag)
+            throw Error("Missing validator. Clear this copy to restart.");
+          await db.saves.put({ id, offset, etag, state: "TRANSFERRING" });
+          if (offset && offset === j.total_bytes && etag) {
+            await db.saves.put({ id, offset, etag, state: "COMPLETED" });
+            await openSaved(j);
+            return;
+          }
+          const r = await fetch(fileUrl(id), {
+            signal: AbortSignal.any([c.signal, request.signal]),
+            headers: offset
+              ? { Range: "bytes=" + offset + "-", "If-Range": etag }
+              : {},
+          }).catch(() => {
+            throw new NetworkInterruption("Connection lost.");
+          });
+          if ([408, 429, 500, 502, 503, 504].includes(r.status))
+            throw new NetworkInterruption("Server temporarily unavailable.");
+          if (r.status === 416)
+            throw Error("Invalid byte offset. Clear this copy to restart.");
+          if (!r.body || !r.ok || !r.headers.get("etag"))
+            throw Error(
+              "File unavailable. Check expiry or clear the local copy.",
+            );
+          if (
+            offset &&
+            (r.status !== 206 ||
+              r.headers.get("etag") !== etag ||
+              r.headers.get("content-range") !==
+                `bytes ${offset}-${Number(j.total_bytes) - 1}/${j.total_bytes}`)
+          )
+            throw Error(
+              "File changed. Clear the local copy before restarting.",
+            );
+          etag = r.headers.get("etag")!;
+          await db.saves.put({ id, offset, etag, state: "TRANSFERRING" });
+          writer = await deviceWriter(handle, offset);
+          const reader = r.body.getReader();
+          const started = performance.now(),
+            initial = offset;
+          let last = 0;
+          while (true) {
+            const { done, value } = await reader.read().catch(() => {
+              throw new NetworkInterruption("Connection lost.");
+            });
+            if (done) break;
+            if (!wifiAllowed())
+              throw new NetworkInterruption("Waiting for Wi-Fi.");
+            const count = value.byteLength;
+            await writer.write(value);
+            offset += count;
+            if (Date.now() - last > 350) {
+              const elapsed = (performance.now() - started) / 1000;
+              await db.saves.put({
+                id,
+                offset,
+                etag,
+                state: "TRANSFERRING",
+                speed: elapsed > 0.3 ? (offset - initial) / elapsed : undefined,
+              });
+              last = Date.now();
+            }
+          }
+          const pending = writer;
+          writer = undefined;
+          await pending.close();
+          offset = (await handle.getFile()).size;
+          if (offset < Number(j.total_bytes))
+            throw new NetworkInterruption("Incomplete transfer.");
+          if (offset !== j.total_bytes)
+            throw Error("Interrupted. Resume to finish.");
+          await db.saves.put({ id, offset, etag, state: "COMPLETED" });
+          await openSaved(j);
+          return;
+        } catch (e) {
+          request.abort();
+          await writer?.close().catch(() => {});
+          if (handle)
+            offset = await handle
+              .getFile()
+              .then((file) => file.size)
+              .catch(() => offset);
+          const prefs = usePrefs.getState();
+          if (
+            !c.signal.aborted &&
+            e instanceof NetworkInterruption &&
+            prefs.retry &&
+            attempt < prefs.retries
+          ) {
+            await db.saves.put({
+              id,
+              offset,
+              etag,
+              state: "TRANSFERRING",
+              error: `${e.message} Auto-resuming (${attempt + 1}/${prefs.retries}).`,
+            });
+            await waitForRetry(c.signal, 1000 * 2 ** (attempt + 1));
+            if (!c.signal.aborted) continue;
+          }
           await db.saves.put({
             id,
             offset,
             etag,
-            state: "TRANSFERRING",
-            speed: elapsed > 0.3 ? (offset - initial) / elapsed : undefined,
+            state: "PAUSED",
+            error: c.signal.aborted ? undefined : String(e),
           });
-          last = Date.now();
+          return;
+        } finally {
+          request.abort();
         }
       }
-      const pending = writer;
-      writer = undefined;
-      await pending.close();
-      offset = (await handle.getFile()).size;
-      if (offset !== j.total_bytes)
-        throw Error("Interrupted. Resume to finish.");
-      await db.saves.put({ id, offset, etag, state: "COMPLETED" });
-      await openSaved(j);
-    } catch (e) {
-      await writer?.close().catch(() => {});
-      if (handle)
-        offset = await handle
-          .getFile()
-          .then((file) => file.size)
-          .catch(() => offset);
-      await db.saves.put({
-        id,
-        offset,
-        etag,
-        state: "PAUSED",
-        error: c.signal.aborted ? undefined : String(e),
-      });
     } finally {
       c.abort();
       controllers.delete(id);
