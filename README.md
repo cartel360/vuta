@@ -97,3 +97,9 @@ React, strict TypeScript, Vite, Tailwind, a local shadcn-style Button using Radi
 - [Outstanding work](docs/roadmap.md) and [verification record](PROGRESS.md)
 
 Vuta supports progressive HTTPS files and compatible separate YouTube video and audio tracks. The Video tab pairs MP4 with M4A and WebM with WebM audio, then FFmpeg muxes them without re-encoding. The displayed combined size excludes final container overhead. Platform extraction availability varies. DRM, login, playlists and live media are outside this implementation. Efficient resume uses validated ranges. When no reliable validator is available, Resume re-reads and verifies the saved prefix before appending. Retry from start discards partial data. Offline metadata and browser files may be evicted. This is a single-host MVP. Review the security and deployment notes before exposing it publicly.
+
+## License
+
+Vuta is open source under the [ISC License](LICENSE). You can use, modify, and distribute Vuta, including commercially, as long as you keep the copyright and permission notices in all copies.
+
+The license covers Vuta’s code. You still need permission to download and use media from third-party sources.
